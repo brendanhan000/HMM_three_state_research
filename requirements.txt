@@ -1,0 +1,10 @@
+# Runtime + test dependencies for hmm_regime (mirrors pyproject.toml).
+# Target: Python 3.11+. Install with:  pip install -r requirements.txt
+numpy>=1.24
+pandas>=2.0
+scipy>=1.10
+hmmlearn>=0.3
+matplotlib>=3.7
+yfinance>=0.2.40
+pyarrow>=12
+pytest>=7
