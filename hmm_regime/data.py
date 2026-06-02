@@ -94,3 +94,30 @@ def split_lockbox(obj: pd.DataFrame, lockbox_years: float):
     pre = obj.loc[obj.index <= boundary]
     lock = obj.loc[obj.index > boundary]
     return pre, lock, boundary
+
+
+def load_vix(start: str, end: Optional[str] = None) -> Optional[pd.Series]:
+    """Daily VIX close (annualized vol in % points) via yfinance, or None if unavailable.
+
+    VIX is a non-tradeable index; we use its CLOSE at date t (known at close t) as a causal
+    expected-vol estimate for the VIX-targeting baseline. Returns None on any failure so the
+    bake-off can simply skip the VIX row offline.
+    """
+    try:
+        import yfinance as yf
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            raw = yf.download("^VIX", start=start, end=end, auto_adjust=False, progress=False)
+        if raw is None or len(raw) == 0:
+            return None
+        if isinstance(raw.columns, pd.MultiIndex):
+            raw.columns = raw.columns.get_level_values(0)
+        raw = raw.rename(columns=str.lower)
+        s = raw["close"].astype(float)
+        s.index = pd.to_datetime(s.index)
+        s = s[~s.index.duplicated(keep="last")].sort_index().dropna()
+        s.name = "vix"
+        return s
+    except Exception:
+        return None

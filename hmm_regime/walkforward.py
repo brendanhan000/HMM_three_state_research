@@ -50,11 +50,12 @@ class FoldRecord:
     durations: np.ndarray
     stationary: np.ndarray
     vol_monotonic: bool
+    state_return_vol: np.ndarray      # canonical per-state DAILY return vol, raw units (de-standardized)
 
 
 @dataclass
 class WalkForwardResult:
-    posteriors: pd.DataFrame          # index=dates, cols=[Bull,Neutral,Bear,hard,hard_label]
+    posteriors: pd.DataFrame          # cols=[Bull,Neutral,Bear,hard,hard_label,hmm_expvol]
     folds: List[FoldRecord] = field(default_factory=list)
     n_nonconverged: int = 0
     n_vol_nonmonotonic: int = 0
@@ -79,6 +80,9 @@ def run_walkforward(feats: pd.DataFrame, cfg: Config, seed_offset: int = 0) -> W
 
     post = np.full((n, cfg.n_states), np.nan)
     hard = np.full(n, -1, dtype=int)
+    # hmm_expvol[t] = posterior-weighted blend of per-state DAILY return vols (raw units).
+    # This is the vol-sizing signal; it is causal (filtered posterior x in-fold params).
+    expvol = np.full(n, np.nan)
     folds: List[FoldRecord] = []
 
     carried: Optional[np.ndarray] = None  # canonical belief carried across refits
@@ -122,6 +126,13 @@ def run_walkforward(feats: pd.DataFrame, cfg: Config, seed_offset: int = 0) -> W
         hard[t0:oos_end] = alpha.argmax(axis=1)
         carried = alpha[-1].copy()  # canonical belief -> next fold
 
+        # De-standardize each canonical state's return-feature std back to raw daily-return
+        # units: z = (x - mu)/sd  =>  std(x | state) = std(z | state) * sd_logret. Then the
+        # per-day expected vol is the filtered-posterior-weighted blend over states.
+        ri = cfg.return_feature_idx
+        state_ret_vol = np.sqrt(canon["covars"][:, ri, ri]) * sd[ri]
+        expvol[t0:oos_end] = alpha @ state_ret_vol
+
         if not fit.converged:
             n_nonconv += 1
         if not canon["vol_monotonic"]:
@@ -144,6 +155,7 @@ def run_walkforward(feats: pd.DataFrame, cfg: Config, seed_offset: int = 0) -> W
                 durations=canon["durations"],
                 stationary=canon["stationary"],
                 vol_monotonic=canon["vol_monotonic"],
+                state_return_vol=state_ret_vol,
             )
         )
         fold_id += 1
@@ -152,6 +164,7 @@ def run_walkforward(feats: pd.DataFrame, cfg: Config, seed_offset: int = 0) -> W
     out = pd.DataFrame(post, index=idx, columns=list(CANON))
     out["hard"] = hard
     out["hard_label"] = [CANON[h] if h >= 0 else "warmup" for h in hard]
+    out["hmm_expvol"] = expvol
     return WalkForwardResult(
         posteriors=out, folds=folds, n_nonconverged=n_nonconv, n_vol_nonmonotonic=n_nonmono
     )

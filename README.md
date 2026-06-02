@@ -34,24 +34,52 @@ pip install -e ".[test]"    # for pytest
 
 ## Run
 
+The CLI has two evaluations. The default (`--eval volsizing`) tests the posterior as a
+**volatility / exposure-sizing** signal against plain `rolling_std` vol-targeting across
+multiple drawdown-containing OOS windows. The other (`--eval directional`) is the original —
+and **retired** — long/flat directional study (kept for reference; it has no edge, see below).
+
 ```bash
-# Real SPY via yfinance (no key), full config search + lockbox:
+# Default: HMM vol-targeting bake-off vs plain RV / VIX / buy-hold / 200-DMA:
 python -m hmm_regime.cli --ticker SPY --start 2007-01-01
 
-# Fast smoke run on offline synthetic 3-regime data:
+# Add the exploratory (non-deployable) contrarian Bear-long experiment:
+python -m hmm_regime.cli --ticker SPY --bear-long
+
+# The retired directional long/flat study:
+python -m hmm_regime.cli --ticker SPY --eval directional
+
+# Fast offline smoke run:
 python -m hmm_regime.cli --synthetic --quick
 
 # Flags:
-#   --no-search        skip the config grid; use the base config
-#   --n-init N         best-of-N EM random starts per fold (EM robustness)
-#   --refit-every D    walk-forward refit cadence in trading days
-#   --stability-seeds K  number of seeds in the residual-instability sweep
-#   --cost-bps B       turnover cost in bps per side
+#   --eval {volsizing,directional}   evaluation mode (default volsizing)
+#   --target-vol V      annualized vol target for sizing (default 0.12)
+#   --dev-end DATE      config-selection block end; drawdown windows held out after it
+#   --leverage-cap C    max exposure (default 1.0 = no leverage)
+#   --bear-long         run the exploratory contrarian module
+#   --no-search         skip the config grid; use the base config
+#   --n-init N / --refit-every D / --stability-seeds K / --cost-bps B
 #   --start --end --ticker --outdir
 #
-# Tip: on machines with many cores, pin BLAS threads so the many tiny 3-state fits
-# don't oversubscribe:  OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -m hmm_regime.cli ...
+# Tip: pin BLAS threads so the many tiny 3-state fits don't oversubscribe:
+#   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 python -m hmm_regime.cli ...
 ```
+
+### Two findings (both nulls — read them)
+
+1. **Directional long/flat: dead.** Forward returns *rise* Bull→Bear (the high-vol "Bear"
+   state precedes rebounds), so going flat in Bear sells capitulation. A 200-DMA filter beats
+   the HMM out-of-sample. Do not resurrect it.
+2. **Vol-sizing: must beat `rolling_std`.** The HMM posterior gives an expected-vol estimate
+   `σ̂_t = Σ_j P(state_j)·σ_j` used to vol-target. The mandatory bake-off pits it against plain
+   rolling-std targeting (the baseline to beat), VIX-targeting, buy-hold and the 200-DMA, across
+   non-overlapping windows including 2018Q4 / 2020 / 2022. **Hard stop:** if HMM vol-targeting
+   does not beat plain `rolling_std` after costs across the drawdown windows, it is retired to
+   dashboard-flag duty and the run says so plainly.
+
+Either way the **dashboard flag ships**: `regime_flag.csv/parquet` (daily causal P(Bear),
+`elevated_vol_flag`, `hmm_expvol`) + the regime plot, usable independent of any strategy.
 
 Outputs land in `outputs/`:
 - `regimes.csv` / `regimes.parquet` — date, filtered Bull/Neutral/Bear probabilities, hard

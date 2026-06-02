@@ -271,6 +271,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--n-init", type=int, default=None, help="best-of-N EM random starts per fold")
     p.add_argument("--refit-every", type=int, default=None, help="walk-forward refit cadence (trading days)")
     p.add_argument("--stability-seeds", type=int, default=None, help="number of seeds in the stability sweep")
+    p.add_argument("--eval", choices=["volsizing", "directional"], default="volsizing",
+                   help="volsizing = HMM vol-targeting bake-off (default); directional = the (retired) long/flat study")
+    p.add_argument("--target-vol", type=float, default=0.12, help="annualized vol target for vol-sizing")
+    p.add_argument("--dev-end", default="2015-12-31", help="config-selection block end (drawdown windows held out after it)")
+    p.add_argument("--leverage-cap", type=float, default=1.0, help="max exposure for vol-targeting (1.0 = no leverage)")
+    p.add_argument("--bear-long", action="store_true", help="run the exploratory (non-deployable) contrarian Bear-long module")
     p.add_argument("--outdir", default="outputs")
     a = p.parse_args(argv)
 
@@ -286,7 +292,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         cfg = cfg.with_(refit_every=a.refit_every)
     if a.stability_seeds is not None:
         cfg = cfg.with_(stability_seeds=tuple(range(a.stability_seeds)))
-    run(cfg, synthetic=a.synthetic, do_search=not a.no_search, outdir=a.outdir)
+
+    if a.eval == "volsizing":
+        from .volsizing import run_volsizing
+
+        run_volsizing(cfg, synthetic=a.synthetic, do_search=not a.no_search, outdir=a.outdir,
+                      target_vol=a.target_vol, dev_end=a.dev_end, leverage_cap=a.leverage_cap,
+                      run_bear_long=a.bear_long)
+    else:
+        run(cfg, synthetic=a.synthetic, do_search=not a.no_search, outdir=a.outdir)
     return 0
 
 

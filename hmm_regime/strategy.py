@@ -133,3 +133,52 @@ def regime_time_share(hard_label: pd.Series) -> Dict[str, float]:
         return {}
     vc = s.value_counts(normalize=True)
     return {k: float(vc.get(k, 0.0)) for k in ("Bull", "Neutral", "Bear")}
+
+
+# ----------------------------- vol-targeting (the extension) -----------------------------
+# Exposure SIZING, not direction. Scale inversely to an expected-vol estimate to target a
+# constant portfolio volatility. The only thing that differs across the contenders is HOW
+# expected vol is estimated; the weight map, cost model, lag and cap are identical, so the
+# bake-off isolates the value of the HMM's vol estimate over plain rolling_std.
+
+def vol_target_weight(
+    expvol_daily: pd.Series,
+    target_annual_vol: float,
+    leverage_cap: float = 1.0,
+    ann: int = 252,
+    floor: float = 0.0,
+) -> pd.Series:
+    """w_t = clip( target_daily_vol / expected_daily_vol_t , floor, leverage_cap ).
+
+    expvol_daily must be CAUSAL (known at close t). Default cap 1.0 = no leverage.
+    """
+    target_daily = target_annual_vol / np.sqrt(ann)
+    ev = expvol_daily.replace(0.0, np.nan)
+    w = (target_daily / ev).clip(lower=floor, upper=leverage_cap)
+    return w.fillna(0.0)
+
+
+def realized_vol_daily(logret: pd.Series, window: int) -> pd.Series:
+    """Trailing realized daily vol (causal). This is the expected-vol input for the plain
+    RV-targeting baseline — the thing the HMM must beat."""
+    return logret.rolling(window, min_periods=max(5, window // 2)).std(ddof=0)
+
+
+def vix_expected_vol_daily(vix_close: pd.Series, ann: int = 252) -> pd.Series:
+    """Convert the VIX (annualized vol in % points, known at close t) to an expected DAILY
+    vol for vol-targeting."""
+    return (vix_close.astype(float) / 100.0) / np.sqrt(ann)
+
+
+def bear_long_weight(post: pd.DataFrame, scale: float = 1.0, cap: float = 1.0) -> pd.Series:
+    """EXPERIMENTAL contrarian sizing: go long in proportion to filtered P(Bear). Sizes UP
+    into high-vol/capitulation states. Dangerous in grinding bears — exploratory only."""
+    return (post["Bear"].astype(float) * scale).clip(0.0, cap)
+
+
+def vol_tracking_error(bt: pd.DataFrame, target_annual_vol: float, ann: int = 252) -> float:
+    """Realized annualized vol of the strategy minus its target (how well it hit the target)."""
+    net = bt["net"].dropna()
+    if len(net) == 0:
+        return np.nan
+    return float(net.std(ddof=0) * np.sqrt(ann) - target_annual_vol)
